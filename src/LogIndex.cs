@@ -49,7 +49,7 @@ internal sealed class LogIndex : IDisposable {
             string folder=pending.Pop();
             try{
                 foreach(var f in Directory.EnumerateFiles(folder,"*.jsonl")){
-                    found.Add(f);changed[f]=1;
+                    found.Add(f);changed.TryAdd(f,0); // Preserve actual change notifications.
                 }
                 foreach(var dir in Directory.EnumerateDirectories(folder))
                     if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)==0)pending.Push(dir);
@@ -62,17 +62,21 @@ internal sealed class LogIndex : IDisposable {
             Scan();nextScan=DateTime.UtcNow.AddSeconds(watcher==null?3:30);
         }
         foreach(string file in changed.Keys){
-            byte ignored;
-            if(!changed.TryRemove(file,out ignored))continue;
+            byte notified;
+            if(!changed.TryRemove(file,out notified))continue;
             try{
                 var info=new FileInfo(file);
                 if(!info.Exists){if(files.Remove(file))Revision++;continue;}
                 if((info.Attributes&FileAttributes.ReparsePoint)!=0)continue;
                 Cursor c;
                 if(!files.TryGetValue(file,out c))c=new Cursor();
-                if(c.Size==info.Length && c.Modified==info.LastWriteTimeUtc.Ticks && c.Created==info.CreationTimeUtc.Ticks)continue;
+                bool same=c.Size==info.Length && c.Modified==info.LastWriteTimeUtc.Ticks && c.Created==info.CreationTimeUtc.Ticks;
+                // A fast replacement can inherit both NTFS timestamps. On an
+                // explicit check or change notification, verify the saved tail.
+                if(same && !force && notified==0)continue;
                 using(var f=new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536)){
                     long end=f.Length;
+                    if(same && end==c.Size && Matches(f,c))continue;
                     if(end<=c.Size || c.Created!=info.CreationTimeUtc.Ticks || !Matches(f,c))c=new Cursor();
                     var additions=new List<Usage>();
                     long completed=c.Offset;

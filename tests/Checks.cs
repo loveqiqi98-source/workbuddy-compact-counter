@@ -119,6 +119,13 @@ class Checks {
             Check(get("A",0).Local.Calls==1 && get("A",1).Local.Calls==2 && get("A",2).Local.Calls==3 && get("A",3).Local.Calls==4,"period boundaries");
             File.WriteAllText(b,Event("one","B")+"\n");idx.Poll(true);
             Check(get("B",3).Compactions==1,"truncate rebuild");
+            var originalStamp=File.GetLastWriteTimeUtc(b);
+            File.WriteAllText(b,Event("alt","A")+"\n");
+            File.SetLastWriteTimeUtc(b,originalStamp);
+            idx.Poll(true);
+            Check(get("B",3).Compactions==0 && get("A",3).Compactions==3,"equal-length rewrite at identical timestamp");
+            File.WriteAllText(b,Event("one","B")+"\n");idx.Poll(true);
+            Check(get("B",3).Compactions==1,"restore before replacement");
             File.Move(b,b+".old");File.WriteAllText(b,Event("two","A")+"\n");idx.Poll(true);
             Check(get("B",3).Compactions==0 && get("A",3).Compactions==3,"replacement and explicit id");
             File.AppendAllText(b,"{bad \"usage\"}\n"+Row("after",Now)+"\n");idx.Poll(true);
