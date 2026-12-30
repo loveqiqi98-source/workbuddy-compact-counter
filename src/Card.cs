@@ -108,11 +108,17 @@ internal sealed class Card:SurfaceWindow {
         count.Text=chat==null||stats==null?"—":stats.Compactions.ToString();
         status.Text="●  "+view.Status;
         status.ToolTip=view.Status=="最近活跃"?"未识别到当前选择，按最近活动时间显示。可固定指定会话。":view.Status=="自动跟随"?"已匹配 WorkBuddy 本地会话切换记录":"可点「切换」选择会话";
-        double pct=chat==null||chat.Size<=0?0:chat.Used*100.0/chat.Size;
-        memory.Value=Math.Max(0,Math.Min(100,pct));
-        context.Text=chat==null||chat.Size<=0?"上下文占用":"上下文   已用 "+pct.ToString("0.#")+"%";
-        balance.Text=chat==null||chat.Size<=0?"—":"剩余 "+Math.Max(0,100-pct).ToString("0.#")+"%";
-        used.Text=chat==null?"—":Format(chat.Used)+" Token";size.Text=chat==null||chat.Size<=0?"上限未知":"上限 "+Format(chat.Size);
+        var gauge=new ContextGauge(chat,stats);
+        memory.Value=gauge.Percent;
+        string label=gauge.Estimated?"上下文（估算）":"上下文";
+        context.Text=label+(gauge.HasPercent?"  已用 "+gauge.Percent.ToString("0.#")+"%":"");
+        balance.Text=gauge.HasPercent?"剩余 "+(100-gauge.Percent).ToString("0.#")+"%":"剩余 —";
+        used.Text=gauge.Used>0?gauge.Used.ToString("N0")+" Token":"暂无用量";
+        size.Text=gauge.Limit>0?"上限 "+Format(gauge.Limit):"上限未知";
+        string source=gauge.Estimated?(stats.ContextSample.ContextOnly?"按会话日志的上下文快照估算":"按最近一次请求的输入 Token 估算"):
+            gauge.Used>0?"来自 WorkBuddy 会话用量":"等待 WorkBuddy 或会话日志提供用量";
+        string limit=gauge.Limit>0?"WB 上限 "+gauge.Limit.ToString("N0")+" Token":"WB 未提供上限，暂无法计算比例";
+        memory.ToolTip=context.ToolTip=balance.ToolTip=used.ToolTip=size.ToolTip=source+"\n"+limit;
         for(int i=0;i<tabs.Length;i++){
             tabs[i].Background=i==data.Period?Ui.Surface:Brushes.Transparent;
             tabs[i].Foreground=i==data.Period?Ui.Accent:Ui.Muted;

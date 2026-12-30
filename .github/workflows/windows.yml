@@ -33,7 +33,7 @@ jobs:
           if-no-files-found: error
   publish:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.0.2'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.0.3'
     runs-on: windows-latest
     permissions:
       contents: write
@@ -46,5 +46,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.0.2 WorkBuddyCompactCounter-Setup.exe SHA256.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'WorkBuddy 压缩计数器 v1.0.2' --notes 'Windows 10 1809 及以上 x64 / Windows 11。下载 WorkBuddyCompactCounter-Setup.exe 双击即可安装，无需 Python 或管理员权限。切换旧会话自动匹配历史压缩次数和累计用量，缺少切换记录时标明最近活跃。WorkBuddy 在前台时自动纠正小窗遮挡。保留无界面扫描、无跨进程绑定的轻量模式。安装包未做代码签名，可用 SHA256.txt 复核文件。'
+          gh release create v1.0.3 WorkBuddyCompactCounter-Setup.exe SHA256.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'WorkBuddy 压缩计数器 v1.0.3' --notes 'Windows 10 1809 及以上 x64 / Windows 11。下载 WorkBuddyCompactCounter-Setup.exe 双击即可安装，无需 Python 或管理员权限。修复中转模型上下文占用为空的问题。WB 未提供有效用量时，根据同一会话日志估算并标注，显示已用 Token、上限和剩余百分比。安装包未做代码签名，可用 SHA256.txt 复核文件。'
           if ($LASTEXITCODE) { throw 'Release failed' }

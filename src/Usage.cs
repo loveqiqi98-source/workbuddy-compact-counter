@@ -13,7 +13,7 @@ using Map = Dictionary<string,object>;
 // Strings under messages, tool arguments, attachments etc. are skipped in place.
 internal sealed class Projection {
     static readonly HashSet<string> Fields = new HashSet<string>((
-        "type id timestamp sessionId parentId contextWindow previousId providerData messageId requestModelId model "+
+        "type id timestamp sessionId parentId contextWindow contextTokens previousId providerData messageId requestModelId model "+
         "usage rawUsage totalTokens inputTokens outputTokens inputTokensDetails cachedTokens total_tokens "+
         "input_tokens output_tokens prompt_tokens completion_tokens input_tokens_details prompt_tokens_details cached_tokens "+
         "cache_read_input_tokens cache_creation cache_creation_input_tokens ephemeral_5m_input_tokens ephemeral_1h_input_tokens "+
@@ -110,7 +110,8 @@ internal sealed class PriceBook {
 }
 internal sealed class Usage {
     public string Session,Key,Model;
-    public long Time,Tokens;
+    public long Time,Tokens,ContextInput;
+    public bool ContextOnly;
     public decimal? Cost;
     public bool Compact;
     internal static string Str(Map m,string name){
@@ -128,7 +129,7 @@ internal sealed class Usage {
     }
     public static Usage Decode(string line,string fallback,PriceBook prices){
         if(!line.Contains("\"usage\"") && !line.Contains("\"rawUsage\"") &&
-           !line.Contains("\"session-meta\"") && !line.Contains("\"compacted\""))return null;
+           !line.Contains("\"context-usage\"") && !line.Contains("\"session-meta\"") && !line.Contains("\"compacted\""))return null;
         var d=Projection.Parse(line);
         string sid=Str(d,"sessionId");
         if(String.IsNullOrEmpty(sid))sid=fallback;
@@ -139,6 +140,11 @@ internal sealed class Usage {
         DateTimeOffset date;
         if(time<0 && DateTimeOffset.TryParse(stamp,out date))time=(date.UtcDateTime.Ticks-Epoch)/10000;
         var result=new Usage{Session=sid,Time=time};
+        if(t=="context-usage"){
+            result.ContextOnly=true;
+            result.ContextInput=Number(Str(d,"contextTokens"));
+            return result.ContextInput>0?result:null;
+        }
         if(t=="compacted" || (t=="session-meta" && !String.IsNullOrEmpty(Str(Child(d,"contextWindow"),"previousId")))){
             result.Compact=true;
             result.Key=Str(d,"id")??(stamp+"|"+Str(d,"parentId")+"|"+Str(Child(d,"contextWindow"),"previousId"));
@@ -163,6 +169,12 @@ internal sealed class Usage {
         long writes=Number(field("cache_creation_input_tokens"));
         bool native=Str(raw,"input_tokens")!=null && Str(raw,"prompt_tokens")==null &&
             (Str(raw,"cache_read_input_tokens")!=null || Str(raw,"cache_creation_input_tokens")!=null);
+        // Prompt tokens include cached reads in OpenAI-style reports. Native
+        // cache reads/writes are separate. Never include completion tokens.
+        if(native && input>=0 && hit>=0 && writes>=0 && shortWrite>=0 && longWrite>=0)
+            result.ContextInput=input+hit+Math.Max(writes,shortWrite+longWrite);
+        else if(!native && input>0)result.ContextInput=input;
+        if(result.ContextInput<=0)result.ContextInput=Math.Max(0,Number(Str(u,"inputTokens")));
         result.Tokens=Number(Str(u,"totalTokens"));
         if(result.Tokens<=0)result.Tokens=Number(Str(raw,"total_tokens"));
         if(result.Tokens<=0)result.Tokens=Math.Max(0,input)+Math.Max(0,output)+(native?hit+Math.Max(writes,shortWrite+longWrite):0);
@@ -192,11 +204,29 @@ internal sealed class Totals {
         if(usage.Cost.HasValue)Cost+=usage.Cost.Value;else Missing++;
     }
 }
+internal sealed class ContextGauge {
+    internal readonly long Used,Limit;
+    internal readonly bool Estimated;
+    internal readonly double Percent;
+    internal bool HasPercent{get{return Limit>0 && Used>0;}}
+    internal ContextGauge(Chat chat,Summary stats){
+        if(chat==null)return;
+        Limit=chat.Size;
+        Used=Math.Max(0,chat.Used);
+        var sample=stats==null?null:stats.ContextSample;
+        if(Used==0 && sample!=null && sample.Session==chat.Id && sample.ContextInput>0){
+            Used=sample.ContextInput;
+            Estimated=true;
+        }
+        if(HasPercent)Percent=Math.Min(100,Used*100.0/Limit);
+    }
+}
 internal sealed class Summary {
     internal readonly Totals Local=new Totals(),All=new Totals();
     internal readonly Dictionary<string,Totals> Models=new Dictionary<string,Totals>();
     internal readonly Dictionary<string,Totals> OwnModels=new Dictionary<string,Totals>();
     internal int Compactions;
+    internal Usage ContextSample{get;private set;}
     static void Add(Dictionary<string,Totals> table,Usage usage){
         Totals row;
         if(!table.TryGetValue(usage.Model,out row))table[usage.Model]=row=new Totals();
@@ -207,13 +237,22 @@ internal sealed class Summary {
         var start=period==0?day:period==1?day.AddDays(-(((int)day.DayOfWeek+6)%7)):new DateTime(day.Year,day.Month,1);
         long min=period==3?0:Usage.Millis(start);
         var seen=new HashSet<string>();
+        Usage latest=null;
         foreach(var e in items){
             bool own=e.Session==session;
+            // Context is a snapshot independent of cost filters. A compaction
+            // invalidates the preceding request until another sample arrives.
+            if(own && (e.Compact || e.ContextInput>0) &&
+               (latest==null || e.Time>latest.Time ||
+                (e.Time==latest.Time && (e.Time<=0 || e.ContextOnly || !latest.ContextOnly))))
+                latest=e;
+            if(e.ContextOnly)continue;
             if(e.Compact){if(own && seen.Add("C"+e.Key))Compactions++;continue;}
             if(e.Time<min || !seen.Add("T"+e.Session+"\0"+e.Key))continue;
             All.Add(e);Add(Models,e);
             if(own){Local.Add(e);Add(OwnModels,e);}
         }
+        if(latest!=null && !latest.Compact)ContextSample=latest;
     }
 }
 }
