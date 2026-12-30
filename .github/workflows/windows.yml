@@ -1,0 +1,50 @@
+name: Windows installer
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test on Windows
+        shell: pwsh
+        run: |
+          $setup = Join-Path $env:RUNNER_TEMP 'inno.exe'
+          Invoke-WebRequest 'https://github.com/jrsoftware/issrc/releases/download/is-6_7_4/innosetup-6.7.4.exe' -OutFile $setup
+          if ((Get-FileHash $setup).Hash -ne 'a549929319f9120716677c685535ca4671e4b937b5fdc87e2585f32d8eb30e8c') { throw 'Inno Setup hash mismatch' }
+          $dir = Join-Path $env:RUNNER_TEMP 'Inno'
+          $p = Start-Process $setup -ArgumentList "/CURRENTUSER /VERYSILENT /NORESTART /NOICONS /SUPPRESSMSGBOXES /DIR=`"$dir`"" -WindowStyle Hidden -PassThru -Wait
+          if ($p.ExitCode) { throw 'Inno Setup unavailable' }
+          .\build.ps1 -Test -Package -ISCC (Join-Path $dir 'ISCC.exe')
+          .\tests\setup.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WorkBuddy-Windows
+          path: |
+            dist/WorkBuddyCompactCounter-Setup.exe
+            dist/SHA256.txt
+          if-no-files-found: error
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Release v1.0.0'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: WorkBuddy-Windows
+      - name: Publish tested installer
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v1.0.0 WorkBuddyCompactCounter-Setup.exe SHA256.txt --repo "$env:GITHUB_REPOSITORY" --target "$env:GITHUB_SHA" --title 'WorkBuddy 压缩计数器 v1.0.0' --notes 'Windows 10 1809 及以上 x64 / Windows 11。下载 WorkBuddyCompactCounter-Setup.exe 双击即可安装，无需 Python 或管理员权限。保留价格配置，按会话隔离统计。费用仅为估算。安装包未做代码签名，可用 SHA256.txt 复核文件。'
+          if ($LASTEXITCODE) { throw 'Release failed' }

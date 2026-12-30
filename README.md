@@ -1,111 +1,53 @@
-# WorkBuddy 压缩计数与费用悬浮窗
+# WorkBuddy 压缩计数器
 
-给 Windows 版 WorkBuddy 用的桌面小卡片：实时显示上下文压缩次数、上下文占用、Token 用量，以及**按每次请求实际模型分别估算的费用**。参考 [Codex Compact Counter v1.0.8](https://github.com/loveqiqi98-source/codex-compact-counter/releases/tag/v1.0.8) 的界面风格实现。
+[**下载 Windows 安装包 · WorkBuddyCompactCounter-Setup.exe**](https://github.com/loveqiqi98-source/workbuddy-compact-counter/releases/latest/download/WorkBuddyCompactCounter-Setup.exe)　·　[发行版和 SHA256 校验值](https://github.com/loveqiqi98-source/workbuddy-compact-counter/releases/latest)
 
-**只读本地数据，不联网、不上传、不修改 WorkBuddy 的任何配置。**
+适用于 Windows 10 1809 及以上的 x64 系统和 Windows 11 x64，使用系统自带的 .NET Framework、WPF 与 Windows SQLite。无需管理员权限、Python、Pillow 或 Git。计数器为独立社区工具。
 
-## 功能
+![模拟会话的悬浮窗](docs/card.png)
 
-- **压缩次数**：读取会话日志中的 `contextWindow` 切换事件，按事件 ID 去重。
-- **上下文占用**：显示 Token 已用 / 上限及进度条。
-- **多模型独立计费**：同一个会话里来回切换模型，每次请求按当时使用的模型分别计价，不会全部按最后一个模型算。
-- **缓存折扣**：区分普通输入、缓存读取、Claude 的 5 分钟 / 1 小时缓存写入；未报价的请求只列调用次数和 Token，不强行套价。
-- **时间周期**：今日 / 本周 / 本月 / 累计切换，分别统计当前会话与本机全部会话。
-- **模型明细**：点击底部「模型明细」，查看各模型调用条数、Token、会话预估、本机预估。
-- **吸附与层级**：可自由拖动，靠近 WorkBuddy 四边自动吸附；WorkBuddy 移动时跟随，被别的窗口盖住时同步沉到下层，不全局置顶；WorkBuddy 打开时自动出现，关闭时自动收起。
+## 第一次使用
 
-## 安装
+下载上面的 EXE，双击安装。系统可能提示发布者未知，本版本未进行代码签名。可先用 PowerShell 的 `Get-FileHash .\WorkBuddyCompactCounter-Setup.exe` 与同一发行版的 SHA256.txt 比对。不要关闭系统安全防护。
 
-需要 Windows 10/11 和 Python 3.9+（[下载地址](https://www.python.org/downloads/)，安装时勾选 **Add Python to PATH**）。
+安装后程序立即启动，随用户登录自动运行。打开 WorkBuddy 即可见到悬浮窗。最小化或关闭 WorkBuddy 后小窗收起，后台等待下次打开。首次安装时若 WorkBuddy 尚未运行，会出现就绪提示。之后从开始菜单打开「WorkBuddy 压缩计数器」即可恢复隐藏的小窗。重复启动不会创建第二个计数器。
 
-1. 克隆或下载本仓库。
-2. **双击 `install.cmd`**（或右键 → 用 PowerShell 运行 `install.ps1`）。
+## 怎么看
 
-安装脚本会自动完成：
+- 大数字是这次会话的累计压缩次数，来自带有 previousId 的 contextWindow 切换和 compacted 标记，按会话和事件去重。该数字是根据本机日志推断的估计值。
+- 绿色进度条展示上下文占用，蓝色进度条展示当前会话占本机 Token 的比例。今日、本周（周一开始）、本月按本地时间统计，累计包含所有可读记录。时间选项影响 Token 和费用。
+- 单击「模型明细」查看按每次请求实际模型分别计算的用量和费用。没有报价或字段不完整的记录只统计用量。小计仅包含可计价的请求。
+- 有多个聊天时，程序优先通过 Windows 辅助功能的聊天路由或唯一选中标题识别。WorkBuddy 在前台时，也会尝试匹配最近点击的侧栏标题，标记为「侧栏选择」。只在内存中处理侧栏点击，不记录操作轨迹。快捷键切换、同名会话和部分 WorkBuddy 版本可能无法识别。无法确认时显示「最近活跃」，后台活动可能改变这一结果。用「切换」固定指定会话，或随时恢复自动识别。单一会话单独标注。
+- 拖动到 WorkBuddy 的任一侧松手吸附，远离边缘或按住 Shift 拖动即可自由放置。右键或点「···」可重新吸附、修改价格、隐藏或退出。小窗不全局置顶。
 
-- 探测已安装的 Python 与 `pythonw.exe`，缺少 Pillow 时自动安装
-- 把程序复制到 `%LOCALAPPDATA%\Programs\WorkBuddyCompactCounter`
-- 创建登录自启项 `WorkBuddy Compact Counter.cmd`
-- 立即启动计数器
+## 价格和升级
 
-默认价格表会复制到安装目录的 `config.json`；**重装 / 升级不会覆盖你已经改过的 `config.json`**。
+安装目录为 `%LOCALAPPDATA%\Programs\WorkBuddyCompactCounter`。点击「编辑价格表」，保存后先在菜单里退出再重新打开。覆盖安装保留同目录的 config.json。旧版 Python 用户可直接安装，安装器仅按旧 PID 和脚本路径检查正在运行的旧版，并替换旧版专用登录项。旧脚本和备份会留在原目录，请勿重复启动它们。
 
-卸载：双击 `uninstall.cmd`（加 `-PurgeData` 可一并删除统计位置与状态数据）。
-
-## 自定义价格
-
-不同中转站、不同账户分组倍率的价格可能不同。编辑 `%LOCALAPPDATA%\Programs\WorkBuddyCompactCounter\config.json`：
+默认值取自项目原版内置的 O1Key 展示价示例，未实时同步。人民币每百万 Token，依次为输入、输出、缓存读取。可增加模型或只保留想覆盖的项目。模型名转小写并去掉 `custom-local:`。例如
 
 ```json
-{
-  "rates": {
-    "gpt-6.3-astra": [4, 20, 0.2],
-    "claude-opus-5-6": [5.2, 26, 0.26]
-  }
-}
+{"rates":{"gpt-6.3-astra":[4,20,0.2],"claude-opus-5-6":[5.2,26,0.26]}}
 ```
 
-- 单位：**人民币 / 100 万 Token**，顺序为 `[输入, 输出, 缓存读取]`。
-- 键名是 WorkBuddy `models.json` 中模型 `id` 去掉 `custom-local:` 前缀后的名称（小写）。
-- 只写需要覆盖的模型即可，其余沿用内置默认价；新增未内置的模型也直接加在这里。
-- 修改后重启计数器生效（运行 `install.cmd` 或右键卡片 → 退出计数器后重新打开启动项）。
+沿用原版估算规则，Claude 5 分钟与 1 小时缓存写入分别按输入的 1.25 和 2 倍估算，未分时的写入按 5 分钟算。claude-haiku-5-5 输入超过 10 万时使用原版 5 倍规则，gpt-6.3-astra 按原版精度舍入。没有缓存明细时按普通输入估算。实际费用受渠道、倍率等影响，请以账单为准。
 
-默认价对应 O1Key 模型广场 2026-12-30 展示价：
+在 Windows 设置的「应用」中卸载 WorkBuddy Compact Counter。卸载会清理启动项和程序，保留价格配置和窗口位置。彻底清除偏好时可手动删除安装目录内的 config.json 和 `%LOCALAPPDATA%\WorkBuddyCompactCounter\position.json`。
 
-| 模型 | 输入 | 输出 | 缓存读取 |
-|---|---:|---:|---:|
-| gpt-6.3-astra | ¥4 | ¥20 | ¥0.2 |
-| gpt-6.2-sol | ¥1 | ¥5 | ¥0.05 |
-| gpt-6-sol | ¥1 | ¥5 | ¥0.1 |
-| gpt-6-luna | ¥9.6 | ¥48 | ¥0.96 |
-| claude-opus-5-6 | ¥5.2 | ¥26 | ¥0.26 |
-| claude-sonnet-5-5 | ¥2.6 | ¥13 | ¥0.13 |
-| claude-opus-4-7 | ¥20 | ¥100 | ¥2 |
-| claude-haiku-5-5 | ¥0.13 | ¥0.65 | ¥0.013 |
+## 本地数据
 
-## 操作说明
+程序不联网，不上传，不注入，不修改 WorkBuddy 的配置。默认从 `%USERPROFILE%\.workbuddy` 读取，也支持环境变量 WORKBUDDY_HOME。数据库 workbuddy.db 只读查询会话 ID、标题、更新时间及上下文用量，projects 下的 JSONL 仅提取事件和计费元数据，不保存消息正文，不需要 models.json 或密钥。标题用于本机显示。新增日志按偏移读取，重启时从仍在本机的日志重建。删除日志会影响累计结果。只处理以换行结尾的完整记录，超过 16 MiB 的单条记录会跳过并提示。
 
-| 操作 | 效果 |
-|---|---|
-| 左键拖动卡片 | 自由移动，不自动弹回 |
-| 靠近 WorkBuddy 边缘松手 | 自动吸附到该侧并跟随窗口 |
-| 按住 Shift 拖动 | 强制取消吸附，停在自由位置 |
-| 点击「今日 / 本周 / 本月 / 累计」 | 切换统计周期 |
-| 点击「模型明细 ›」 | 弹出各模型费用明细 |
-| 右上角 `···` | 暂停显示 / 重新吸附 / 退出 |
-| 右上角 `×` | 本次隐藏（WorkBuddy 关闭后自动恢复） |
+## 构建和测试
 
-## 数据与隐私
+在 Windows x64 上从仓库根目录运行以下命令。普通用户直接下载安装包即可。
 
-读取路径仅限：
-
-- `%USERPROFILE%\.workbuddy\workbuddy.db`（只读方式打开）
-- `%USERPROFILE%\.workbuddy\projects\**\*.jsonl`
-- `%USERPROFILE%\.workbuddy\models.json`（价格表由用户维护，程序不读取密钥）
-
-状态文件（吸附位置、PID）写在 `%LOCALAPPDATA%\WorkBuddyCompactCounter`。设置环境变量 `WORKBUDDY_HOME` 可指向自定义数据目录。
-
-## 已知限制
-
-- 费用是**本地逐次估算**，不是平台实时账单；分组倍率、动态价格或平台优惠需自行在 `config.json` 调整。
-- Claude 缓存写入默认按 1.25× / 2× 输入价估算；若中转站另有缓存写入价，需按账单校准。
-- 压缩次数由 `contextWindow.previousId` 切换推断，属于估算值。
-- WorkBuddy 窗口标题固定为 `WorkBuddy`，不暴露当前聊天标题，卡片跟随最近活跃会话；手动切到更早的聊天后，需等该会话有新活动才会切换。
-- 仅支持 Windows（使用 Win32 API 与 GDI / Pillow 渲染）。
-
-## 目录结构
-
-```
-.
-├── install.cmd / install.ps1        # 一键安装
-├── uninstall.cmd / uninstall.ps1    # 卸载
-├── config.json                      # 默认价格表模板
-├── requirements.txt                 # Pillow
-└── src/
-    ├── WorkBuddyCompactCounter.py   # Win32 悬浮窗、拖动吸附、窗口层级
-    └── card_ui.py                   # 卡片绘制、用量与多模型计费
+```powershell
+.\build.ps1 -Test
+.\build.ps1 -Test -Package -ISCC 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+.\tests\setup.ps1
 ```
 
-## 许可
+打包使用 Inno Setup 6.7.4。自动测试覆盖切换会话、重复事件、增量追加、截断、跨周期、缓存计费、价格覆盖、界面渲染和隔离安装升级卸载。源代码 ZIP 内的 install.cmd 用于打开最新安装包下载，日常使用请选择 Releases 的 EXE。
 
-MIT，见 [LICENSE](LICENSE)。
+MIT 许可。部分 WPF 外观与吸附代码沿用同作者的 [Codex Compact Counter](https://github.com/loveqiqi98-source/codex-compact-counter)，保留原许可文件。
