@@ -93,7 +93,7 @@ internal sealed class Card:SurfaceWindow {
         if(dragging || Handle==IntPtr.Zero)return;
         Rect r,box;
         if(!NativeWindow.Bounds(owner,out r)||!NativeWindow.Bounds(Handle,out box))return;
-        if(host!=owner){try{NativeWindow.Attach(this,owner);host=owner;}catch(InvalidOperationException){return;}}
+        host=owner;
         var area=NativeWindow.WorkArea(anchor!=null && anchor.Free?Handle:owner);
         if(anchor==null)anchor=DockPlacement.Default(r,box.Size,area);
         var p=anchor.Position(r,box.Size,area);
@@ -107,8 +107,7 @@ internal sealed class Card:SurfaceWindow {
         title.Text=chat==null?view.Status:chat.Label;title.ToolTip=title.Text;
         count.Text=chat==null||stats==null?"—":stats.Compactions.ToString();
         status.Text="●  "+view.Status;
-        status.ToolTip=view.Status=="最近活跃"?"没有唯一选中标记，按活动时间显示。可点「切换」指定会话。":
-            view.Status=="侧栏选择"?"最近点击的侧栏会话。快捷键切换可能无法识别。":"可点「切换」选择会话";
+        status.ToolTip=view.Status=="最近活跃"?"按数据库最近活动时间显示。可点击「切换」固定指定会话。":"可点「切换」选择会话";
         double pct=chat==null||chat.Size<=0?0:chat.Used*100.0/chat.Size;
         memory.Value=Math.Max(0,Math.Min(100,pct));
         context.Text=chat==null||chat.Size<=0?"上下文占用":"上下文   已用 "+pct.ToString("0.#")+"%";
@@ -139,10 +138,10 @@ internal sealed class Card:SurfaceWindow {
         StackPanel body;
         var w=PanelWindow("会话与设置",388,416,out body);
         var picker=new ComboBox{ItemsSource=view.Chats,SelectedItem=view.Active,Height=31,Padding=new Thickness(6),MaxDropDownHeight=200};
-        body.Children.Add(Ui.Label("选中会话后点击「固定」，可随时恢复自动识别。",11,Ui.Muted));
+        body.Children.Add(Ui.Label("选中会话后点击「固定」，可随时恢复最近活跃。",11,Ui.Muted));
         picker.Margin=new Thickness(0,8,0,10);body.Children.Add(picker);
         var buttons=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,Columns=2,Height=34};
-        buttons.Children.Add(Ui.Button("自动识别",()=>{monitor.Fixed=null;monitor.Refresh();w.Close();}));
+        buttons.Children.Add(Ui.Button("最近活跃",()=>{monitor.Fixed=null;monitor.Refresh();w.Close();}));
         var pin=Ui.Button("固定所选会话",()=>{var c=picker.SelectedItem as Chat;if(c!=null){monitor.Fixed=c.Id;monitor.Refresh();w.Close();}});
         pin.Background=Ui.Tint;buttons.Children.Add(pin);body.Children.Add(buttons);
         body.Children.Add(Ui.Divider());

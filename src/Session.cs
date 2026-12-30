@@ -3,7 +3,6 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Automation;
 using System.Text;
 
 namespace CompactCounter {
@@ -47,80 +46,42 @@ internal static class Sessions {
             if(db!=IntPtr.Zero)sqlite3_close(db);
         }
     }
-    internal static string Match(Chat[] chats,string title){
-        if(String.IsNullOrWhiteSpace(title))return null;
-        var names=chats.Where(c=>c.Label.Trim()==title.Trim()).Take(2).ToArray();
-        return names.Length==1?names[0].Id:null;
+    internal static Chat Choose(Chat[] chats,string pin){
+        return pin==null?chats.FirstOrDefault():chats.FirstOrDefault(c=>c.Id==pin);
     }
-    // Limit name access to selected list rows and title controls. Never enumerate chat text.
-    internal static string Selected(IntPtr hwnd,Chat[] chats){
-        if(hwnd==IntPtr.Zero || chats.Length<2)return null;
-        try{
-            var window=AutomationElement.FromHandle(hwnd);
-            // Chromium can expose the active document address, even when the
-            // sidebar is collapsed. Only consult document URLs, never editors.
-            var docs=new AndCondition(new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Document),
-                new PropertyCondition(AutomationElement.IsKeyboardFocusableProperty,true));
-            foreach(AutomationElement doc in window.FindAll(TreeScope.Descendants,docs)){
-                object value;
-                if(doc.Current.IsOffscreen || !doc.TryGetCurrentPattern(ValuePattern.Pattern,out value))continue;
-                if(!((ValuePattern)value).Current.IsReadOnly)continue;
-                var url=((ValuePattern)value).Current.Value;
-                var match=FromUrl(chats,url);
-                if(match!=null)return match;
-            }
-            var filter=new OrCondition(
-                new PropertyCondition(SelectionItemPattern.IsSelectedProperty,true),
-                new PropertyCondition(AutomationElement.ClassNameProperty,"conversation-item active"),
-                new PropertyCondition(AutomationElement.ClassNameProperty,"conversation-item selected"),
-                new PropertyCondition(AutomationElement.ClassNameProperty,"conversation-pinned-item active"),
-                new PropertyCondition(AutomationElement.ClassNameProperty,"conversation-header-title"),
-                new PropertyCondition(AutomationElement.ClassNameProperty,"project-detail-view__task-conversation-title"));
-            var ids=new HashSet<string>();
-            foreach(AutomationElement item in window.FindAll(TreeScope.Descendants,filter)){
-                if(item.Current.IsOffscreen)continue;
-                string cls=item.Current.ClassName??"";
-                if(!cls.Contains("conversation") && item.Current.ControlType!=ControlType.ListItem && item.Current.ControlType!=ControlType.TreeItem)continue;
-                string match=Match(chats,item.Current.Name);
-                if(match!=null)ids.Add(match);
-            }
-            if(ids.Count==1)return ids.First();
-        }catch(Exception){}
-        return null;
+    internal static string Status(Chat[] chats,string pin,Chat active){
+        if(active==null)return pin==null?"等待会话":"会话已失效";
+        if(pin!=null)return "已固定";
+        return chats.Length==1?"单一会话":"最近活跃";
     }
-    internal static string PickAt(IntPtr host,System.Windows.Point point,Chat[] chats){
-        // Only on a WorkBuddy sidebar click. Never inspect another app or
-        // a text editor. Reject ambiguous titles and non-sidebar controls.
-        if(host==IntPtr.Zero || NativeWindow.GetForegroundWindow()!=host)return null;
-        Host.Rect r;
-        if(!Host.GetWindowRect(host,out r) || point.X<r.Left || point.Y<r.Top ||
-           point.X-r.Left>Math.Min(380,(r.Right-r.Left)*0.40) || point.Y>=r.Bottom)return null;
-        try{
-            var element=AutomationElement.FromPoint(point);
-            var tree=TreeWalker.RawViewWalker;
-            AutomationElement row=null;
-            for(int i=0;i<24 && element!=null;i++,element=tree.GetParent(element)){
-                if(element.Current.NativeWindowHandle==host.ToInt32()){
-                    if(row==null)return null;
-                    var match=Match(chats,row.Current.Name);
-                    if(match!=null)return match;
-                    var label=row.FindFirst(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text));
-                    return label==null?null:Match(chats,label.Current.Name);
-                }
-                var cls=element.Current.ClassName??"";
-                var bounds=element.Current.BoundingRectangle;
-                if(bounds.Height<=110 && bounds.Width>60 && bounds.Width<=480 && bounds.Left<r.Left+295 &&
-                   (cls.Contains("conversation-item") || cls.Contains("conversation-pinned-item") ||
-                    element.Current.ControlType==ControlType.ListItem || element.Current.ControlType==ControlType.TreeItem))
-                    row=element;
-            }
-        }catch(Exception){}
-        return null;
+}
+
+// No persistent connection or retries while the writer is busy.
+// WAL timestamps can lag, so also refresh occasionally without a file change.
+internal sealed class SessionCache {
+    readonly string home;
+    readonly Func<string,Chat[]> read;
+    DateTime next,force;
+    long dbStamp,walStamp;
+    Chat[] rows;
+    public SessionCache(string directory,Func<string,Chat[]> load=null){
+        home=directory;read=load??Sessions.Read;
     }
-    internal static string FromUrl(Chat[] chats,string url){
-        if(String.IsNullOrEmpty(url) || url.Length>4096 || url.IndexOfAny(new[]{'\n','\r'})>=0)return null;
-        var hit=System.Text.RegularExpressions.Regex.Match(url,@"^(?:file|https?|app|workbuddy)://[^ \r\n]*?/(?:conversation|chat)/([A-Za-z0-9_-]+)(?:[/?#]|$)");
-        return hit.Success && chats.Any(c=>c.Id==hit.Groups[1].Value)?hit.Groups[1].Value:null;
+    static long Stamp(string file){
+        var f=new FileInfo(file);
+        return f.Exists?f.LastWriteTimeUtc.Ticks^f.Length:0;
+    }
+    internal Chat[] Read(DateTime now){
+        if(rows!=null && now<next)return rows;
+        var path=Path.Combine(home,"workbuddy.db");
+        long db=Stamp(path),wal=Stamp(path+"-wal");
+        if(rows==null || now>=force || db!=dbStamp || wal!=walStamp){
+            rows=read(home);
+            dbStamp=db;walStamp=wal;
+            force=now.AddSeconds(6);
+        }
+        next=now.AddSeconds(2);
+        return rows;
     }
 }
 }

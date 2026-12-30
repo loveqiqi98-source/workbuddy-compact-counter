@@ -1,7 +1,7 @@
 ﻿[Setup]
 AppId=WorkBuddyCompactCounter.Native
 AppName=WorkBuddy Compact Counter
-AppVersion=1.0.0
+AppVersion=1.0.1
 AppPublisher=WorkBuddy Compact Counter contributors
 AppPublisherURL=https://github.com/loveqiqi98-source/workbuddy-compact-counter
 AppSupportURL=https://github.com/loveqiqi98-source/workbuddy-compact-counter/issues

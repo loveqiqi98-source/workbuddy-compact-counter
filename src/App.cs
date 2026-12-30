@@ -16,27 +16,27 @@ internal static class Host {
     [DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint process);
     [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")]static extern bool IsIconic(IntPtr h);
-    [DllImport("user32.dll")]internal static extern bool GetCursorPos(out System.Drawing.Point position);
-    [DllImport("user32.dll")]internal static extern short GetAsyncKeyState(int key);
-    [DllImport("user32.dll")]static extern bool EnumWindows(Each callback,IntPtr p);
-    delegate bool Each(IntPtr h,IntPtr p);
-    public static IntPtr Find(IntPtr previous,out bool opened){
-        var foreground=NativeWindow.GetForegroundWindow();
-        var ids=new HashSet<int>();
-        foreach(var name in new[]{"WorkBuddy-app","WorkBuddy"})
-            foreach(var p in Process.GetProcessesByName(name))using(p)ids.Add(p.Id);
-        opened=ids.Count>0;
-        if(!opened)return IntPtr.Zero;
-        var selected=IntPtr.Zero;
-        EnumWindows((h,p)=>{
-            uint pid;GetWindowThreadProcessId(h,out pid);
-            Rect box;
-            if(!ids.Contains((int)pid) || !IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h,out box) ||
-                box.Right-box.Left<460 || box.Bottom-box.Top<270)return true;
-            if(selected==IntPtr.Zero || h==foreground || h==previous)selected=h;
-            return h!=foreground;
-        },IntPtr.Zero);
-        return selected;
+    [DllImport("user32.dll")]internal static extern bool IsHungAppWindow(IntPtr h);
+    internal static readonly uint Self=(uint)Process.GetCurrentProcess().Id;
+    internal static uint Pid(IntPtr handle){
+        uint id;
+        return handle!=IntPtr.Zero && GetWindowThreadProcessId(handle,out id)!=0 ? id : 0;
+    }
+    internal static bool Usable(IntPtr handle){
+        Rect box;
+        return handle!=IntPtr.Zero && IsWindowVisible(handle) && !IsIconic(handle)
+            && GetWindowRect(handle,out box) && box.Right-box.Left>=460 && box.Bottom-box.Top>=270;
+    }
+    internal static bool IsBuddy(uint id){
+        if(id==0 || id==Self)return false;
+        try{
+            using(var p=Process.GetProcessById((int)id)){
+                string name=p.ProcessName;
+                return String.Equals(name,"WorkBuddy-app",StringComparison.OrdinalIgnoreCase)
+                    || String.Equals(name,"WorkBuddy",StringComparison.OrdinalIgnoreCase);
+            }
+        }catch(ArgumentException){}catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        return false;
     }
 }
 internal sealed class ViewData {
@@ -54,10 +54,8 @@ internal sealed class Monitor : IDisposable {
     volatile bool stopped;
     public volatile string Fixed;
     public volatile int Period;
-    internal sealed class Pick {internal IntPtr Window;internal System.Windows.Point Point;}
-    internal Pick Pending;
     public volatile ViewData Current=new ViewData();
-    public IntPtr Owner;
+    public volatile bool Active;
     public Monitor(string root,PriceBook price){
         home=root;prices=price;index=new LogIndex(home,price);
         var thread=new Thread(Work){IsBackground=true};
@@ -69,26 +67,15 @@ internal sealed class Monitor : IDisposable {
         Summary snapshot=null;
         DateTime lastDay=DateTime.MinValue;
         int rev=-1,lastPeriod=-1;
-        string clicked=null;
-        IntPtr previous=IntPtr.Zero;
+        var reader=new SessionCache(home);
         while(!stopped){
-            IntPtr owner=Interlocked.CompareExchange(ref Owner,IntPtr.Zero,IntPtr.Zero);
-            if(owner!=previous){previous=owner;clicked=null;}
-            if(owner==IntPtr.Zero){wake.WaitOne(1000);continue;}
+            if(!Active){wake.WaitOne();continue;}
             try{
-                Chat[] chats=Sessions.Read(home);
+                Chat[] chats=reader.Read(DateTime.UtcNow);
                 int period=Period;
                 string requested=Fixed;
-                var pick=Interlocked.Exchange(ref Pending,null);
-                if(pick!=null && pick.Window==owner && requested==null)
-                    clicked=Sessions.PickAt(owner,pick.Point,chats);
-                string selected=requested==null?Sessions.Selected(owner,chats):null;
-                if(selected!=null || requested!=null)clicked=null;
-                string match=requested??selected??clicked;
-                Chat active=chats.FirstOrDefault(x=>x.Id==match);
-                string status=requested!=null?"已固定":clicked!=null?"侧栏选择":"当前会话";
-                if(active==null && requested==null && chats.Length>0){active=chats[0];status=chats.Length==1?"单一会话":"最近活跃";}
-                if(active==null)status=requested!=null?"会话已失效":"等待会话";
+                Chat active=Sessions.Choose(chats,requested);
+                string status=Sessions.Status(chats,requested,active);
                 index.Poll();
                 var now=DateTime.Now;
                 string id=active==null?"":active.Id;
@@ -101,7 +88,7 @@ internal sealed class Monitor : IDisposable {
             }catch(Exception ex){
                 Current=new ViewData{Status="读取失败",Warning="请检查 WorkBuddy 数据目录或版本 · "+ex.GetType().Name};
             }
-            wake.WaitOne(850);
+            wake.WaitOne(1200);
         }
         index.Dispose();
     }
@@ -115,9 +102,10 @@ internal sealed class Runner {
     readonly EventWaitHandle restore,quit;
     Card card;
     bool hidden;
-    bool pressed;
+    uint lastPid,hiddenPid;
+    bool isBuddy,wasForeground;
     int ticks;
-    IntPtr owner;
+    IntPtr host;
     internal Runner(Application a,string folder,string root,PriceBook price,EventWaitHandle show,EventWaitHandle close){
         app=a;data=folder;restore=show;quit=close;
         monitor=new Monitor(root,price);
@@ -128,38 +116,40 @@ internal sealed class Runner {
     }
     void Tick(){
         if(quit.WaitOne(0)){app.Shutdown();return;}
-        if(restore.WaitOne(0)){hidden=false;ticks=0;}
-        if(!hidden && owner!=IntPtr.Zero && NativeWindow.GetForegroundWindow()==owner &&
-           monitor.Current.Chats.Length>1 && monitor.Fixed==null){
-            bool down=Host.GetAsyncKeyState(1)<0;
-            System.Drawing.Point p;
-            Host.Rect rect;
-            if(down && !pressed && Host.GetCursorPos(out p) && Host.GetWindowRect(owner,out rect) &&
-               p.X>=rect.Left && p.X-rect.Left<=Math.Min(380,(rect.Right-rect.Left)*.4) && p.Y>=rect.Top && p.Y<rect.Bottom){
-                Interlocked.Exchange(ref monitor.Pending,new Monitor.Pick{Window=owner,Point=new Point(p.X,p.Y)});
-                monitor.Refresh();
-            }
-            pressed=down;
-        }else pressed=false;
-        if(ticks++%6==0){
-            bool opened;
-            owner=Host.Find(owner,out opened);
-            if(!opened)hidden=false;
-            IntPtr target=hidden?IntPtr.Zero:owner;
-            if(Interlocked.Exchange(ref monitor.Owner,target)!=target)monitor.Refresh();
-            if(target==IntPtr.Zero){
-                if(card!=null && !card.IsDisposed && card.IsVisible)card.Hide();
-                return;
-            }
-            if(card==null || card.IsDisposed){
-                card=new Card(data,monitor,()=>{hidden=true;card.Hide();},()=>app.Shutdown());
-                new WindowInteropHelper(card).EnsureHandle();
-            }
-            card.Follow(owner);
-            card.Update(monitor.Current);
-            if(!card.IsVisible)card.Show();
+        if(restore.WaitOne(0)){hidden=false;hiddenPid=0;}
+        var foreground=NativeWindow.GetForegroundWindow();
+        uint pid=Host.Pid(foreground);
+        if(lastPid!=pid){
+            lastPid=pid;isBuddy=Host.IsBuddy(pid);
         }
-        if(!hidden && owner!=IntPtr.Zero && card!=null && !card.IsDisposed)card.Follow(owner);
+        if(isBuddy && hidden && hiddenPid!=pid)hidden=false;
+        if(isBuddy && !hidden && Host.Usable(foreground)){
+            if(host!=foreground)wasForeground=false;
+            host=foreground;
+        }
+        bool front=isBuddy && foreground==host;
+        bool own=pid==Host.Self && card!=null && card.IsVisible;
+        if(hidden || (!front && !own) || !Host.Usable(host) || Host.IsHungAppWindow(host)){
+            monitor.Active=false;
+            wasForeground=false;
+            if(card!=null && !card.IsDisposed && card.IsVisible)card.Hide();
+            return;
+        }
+        if(!monitor.Active){monitor.Active=true;monitor.Refresh();}
+        if(card==null || card.IsDisposed){
+            card=new Card(data,monitor,()=>{
+                hidden=true;hiddenPid=Host.Pid(host);monitor.Active=false;card.Hide();
+            },()=>app.Shutdown());
+            new WindowInteropHelper(card).EnsureHandle();
+        }
+        if(!card.IsVisible || ticks++%5==0)card.Update(monitor.Current);
+        card.Follow(host);
+        if(!card.IsVisible)card.Show();
+        // Keep our own unowned window directly in view only on activation.
+        // Never parent to WorkBuddy, attach its input queue, or change its Z order.
+        if(front && !wasForeground && NativeWindow.GetForegroundWindow()==host)
+            NativeWindow.SetWindowPos(card.Handle,IntPtr.Zero,0,0,0,0,0x13);
+        wasForeground=front;
     }
 }
 internal static class Program {

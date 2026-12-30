@@ -71,17 +71,26 @@ class Checks {
         Check(stats.Models.Count==3 && stats.All.Missing==1 && stats.Local.Cost==claude.Cost && stats.All.Cost==.003856m,"multiple models and unpriced usage");
         Check(Usage.Decode("{\"type\":\"message\",\"content\":{\"type\":\"compacted\",\"usage\":{},\"sessionId\":\"A\"}}","A",book)==null,"ignore markers inside content");
         var chats=new[]{new Chat{Title="Alpha",Id="a",Size=200000,Used=81000},new Chat{Title="Beta",Id="b"}};
-        Check(Sessions.Match(chats,"Beta")=="b","active UI title");
-        Check(Sessions.FromUrl(chats,"app://workbuddy/index.html#/conversation/b")=="b","active document route");
-        Check(Sessions.FromUrl(chats,"app://workbuddy/chat/unknown")==null,"unknown session ignored");
-        Check(Sessions.Match(new[]{chats[0],chats[0]},"Alpha")==null,"ambiguous sidebar ignored");
+        Check(Sessions.Choose(chats,null)==chats[0] && Sessions.Status(chats,null,chats[0])=="最近活跃","recent activity is not labelled as an observed selection");
+        Check(Sessions.Choose(chats,"b")==chats[1],"pin by session id");
+        Check(Sessions.Choose(chats,"gone")==null,"lost pin does not silently switch");
+        int queries=0;
+        var cache=new SessionCache(folder,home=>{queries++;return chats;});
+        for(int i=0;i<60;i++)cache.Read(Now.AddMilliseconds(i*100));
+        Check(queries==1,"one DB read during six unchanged seconds");
+        cache.Read(Now.AddSeconds(6));Check(queries==2,"eventual refresh for delayed WAL timestamps");
+        File.WriteAllText(Path.Combine(folder,"workbuddy.db-wal"),"change");
+        cache.Read(Now.AddSeconds(7));Check(queries==2,"burst changes coalesced");
+        cache.Read(Now.AddSeconds(8));Check(queries==3,"WAL change triggers refresh");
+        Check(!typeof(Card).Assembly.GetReferencedAssemblies().Any(assembly=>assembly.Name.StartsWith("UIAutomation")),"no direct UI Automation dependency");
+        Check(typeof(Sessions).GetMethods(System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static).All(m=>m.GetParameters().All(p=>p.ParameterType!=typeof(IntPtr) || m.Name.StartsWith("sqlite3_"))),"session selection does not take a window handle");
         var area=new Rect(0,0,1920,1080);var window=new Rect(400,100,900,600);
         var dock=DockPlacement.Capture(window,new Rect(1315,150,300,408),24);
         Check(!dock.Free && dock.Position(new Rect(500,100,900,600),new System.Drawing.Size(300,408),area).X==1408,"snap and follow");
         Check(DockPlacement.Capture(window,new Rect(1315,150,300,408),-1).Free,"shift drag");
         Check(DockPlacement.Capture(window,new Rect(600,250,300,408),24).Free,"free position");
         var card=new Card(folder,null,()=>{},()=>{});
-        card.Update(new ViewData{Stats=stats,Active=chats[0],Chats=chats,Status="当前会话"});
+        card.Update(new ViewData{Stats=stats,Active=chats[0],Chats=chats,Status="最近活跃"});
         var sz=new System.Windows.Size(card.Width,card.Height);
         card.Left=-20000;card.Top=-20000;card.Show();
         card.Measure(sz);card.Arrange(new System.Windows.Rect(sz));card.UpdateLayout();
@@ -91,10 +100,70 @@ class Checks {
         using(var file=File.Create("dist/test-card.png"))encoder.Save(file);
         var pixels=new byte[bitmap.PixelWidth*bitmap.PixelHeight*4];bitmap.CopyPixels(pixels,bitmap.PixelWidth*4,0);
         Check(pixels[3]==0 && pixels[(100*bitmap.PixelWidth+100)*4+3]>200 && !card.Topmost,"rendered rounded, non-topmost WPF card");
+        Probe(card,folder);
         card.Close();
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,int cmd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
+    const int Ping=0x8000+45;
+    static int FakeHost(string file){
+        var app=new System.Windows.Application();
+        var host=new Window{Width=800,Height=520,Left=-10000,Top=-10000,ShowActivated=false,ShowInTaskbar=false,Opacity=0};
+        var panel=new System.Windows.Controls.StackPanel();
+        for(int i=0;i<120;i++)panel.Children.Add(new System.Windows.Controls.Button{Content="Item "+i});
+        host.Content=panel;
+        int probes=0,pings=0;
+        host.SourceInitialized+=(s,e)=>{
+            var handle=new System.Windows.Interop.WindowInteropHelper(host).Handle;
+            System.Windows.Interop.HwndSource.FromHwnd(handle).AddHook(
+                delegate(IntPtr h,int msg,IntPtr w,IntPtr l,ref bool handled){
+                    if(msg==0x003d)probes++;
+                    if(msg==Ping){pings++;handled=true;}
+                    return IntPtr.Zero;
+                });
+        };
+        host.Loaded+=(s,e)=>{File.WriteAllText(file,new System.Windows.Interop.WindowInteropHelper(host).Handle.ToInt64().ToString());};
+        var timeout=new System.Windows.Threading.DispatcherTimer{Interval=TimeSpan.FromSeconds(20)};
+        timeout.Tick+=(s,e)=>host.Close();timeout.Start();
+        app.Run(host);
+        File.WriteAllText(file+".stats",pings+" "+probes);
+        return 0;
+    }
+    static void Probe(Card card,string folder){
+        string file=Path.Combine(folder,"fake.handle");
+        string self=typeof(Checks).Assembly.Location;
+        var start=new System.Diagnostics.ProcessStartInfo(self,"--fake-host \""+file+"\""){UseShellExecute=false,CreateNoWindow=true};
+        using(var process=System.Diagnostics.Process.Start(start)){
+            long id=0;
+            for(int i=0;i<200 && !process.HasExited && id==0;i++){
+                System.Threading.Thread.Sleep(40);
+                try{long.TryParse(File.ReadAllText(file),out id);}catch(IOException){}
+            }
+            Check(id!=0,"separate mock host ready");
+            var host=new IntPtr(id);
+            Check(Host.Pid(host)==process.Id,"only use test process");
+            try{
+                card.Opacity=0;
+                for(int i=0;i<40;i++){
+                    card.Follow(host);
+                    PostMessage(host,Ping,IntPtr.Zero,IntPtr.Zero);
+                    System.Threading.Thread.Sleep(12);
+                }
+                // WPF may use its own invisible owner when ShowInTaskbar=false.
+                var owner=GetWindow(card.Handle,4);
+                Console.WriteLine("native owner PID="+Host.Pid(owner)+" test PID="+Host.Self+" mock PID="+process.Id);
+                Check(owner==IntPtr.Zero || Host.Pid(owner)==Host.Self,"counter HWND has no foreign owner");
+                Check(!card.Topmost,"follow remains non-topmost");
+            }finally{PostMessage(host,16,IntPtr.Zero,IntPtr.Zero);}
+            Check(process.WaitForExit(7000) && process.ExitCode==0,"mock host shuts down independently");
+            var values=File.ReadAllText(file+".stats").Split(' ');
+            Check(values[0]=="40","mock host pumped all 40 messages during follow");
+            Console.WriteLine("mock WM_GETOBJECT count: "+values[1]);
+        }
     }
     [STAThread]public static int Main(string[] args){
         try{
+            if(args.Length==2 && args[0]=="--fake-host")return FakeHost(args[1]);
             if(args.Length>0){
                 var home=args[0];
                 var chats=Sessions.Read(home);

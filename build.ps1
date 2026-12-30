@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $framework=Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $compiler=Join-Path $framework 'csc.exe'
-$refs=@('PresentationCore','PresentationFramework','WindowsBase','UIAutomationClient','UIAutomationTypes') | ForEach-Object { '/r:'+(Join-Path $framework "WPF\$_.dll") }
+$refs=@('PresentationCore','PresentationFramework','WindowsBase') | ForEach-Object { '/r:'+(Join-Path $framework "WPF\$_.dll") }
 $refs+=@('/r:System.Drawing.dll','/r:System.Xaml.dll','/r:System.Web.Extensions.dll','/resource:config.json,defaults.json')
 $sources=Get-ChildItem -LiteralPath 'src' -Filter '*.cs' | Sort-Object Name | ForEach-Object FullName
 New-Item -ItemType Directory -Path dist -Force | Out-Null

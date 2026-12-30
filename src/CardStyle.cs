@@ -21,12 +21,8 @@ public static class NativeWindow {
  [DllImport("user32.dll",CharSet=CharSet.Auto)]static extern bool GetMonitorInfo(IntPtr h,ref MonitorInfo info);
  [DllImport("user32.dll")]public static extern IntPtr GetForegroundWindow();
  [DllImport("user32.dll")]public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int width,int height,uint flags);
- [DllImport("user32.dll",EntryPoint="GetWindowLongW")]static extern int GetWindowLong(IntPtr h,int index);
- [DllImport("user32.dll",EntryPoint="SetWindowLongW")]static extern int SetWindowLong(IntPtr h,int index,int value);
- public static void NoActivate(IntPtr h){SetWindowLong(h,-20,GetWindowLong(h,-20)|0x08000000);}
  public static bool Bounds(IntPtr h,out Rectangle r){Host.Rect b;r=Rectangle.Empty;if(h==IntPtr.Zero||!Host.GetWindowRect(h,out b)||b.Left<=-30000||b.Top<=-30000||b.Right<=b.Left||b.Bottom<=b.Top)return false;r=Rectangle.FromLTRB(b.Left,b.Top,b.Right,b.Bottom);return true;}
  public static Rectangle WorkArea(IntPtr h){var m=new MonitorInfo{Size=Marshal.SizeOf(typeof(MonitorInfo))};if(GetMonitorInfo(MonitorFromWindow(h,2),ref m))return Rectangle.FromLTRB(m.Work.Left,m.Work.Top,m.Work.Right,m.Work.Bottom);return new Rectangle(0,0,(int)SystemParameters.PrimaryScreenWidth,(int)SystemParameters.PrimaryScreenHeight);}
- public static void Attach(Window window,IntPtr owner){if(owner==IntPtr.Zero)return;var helper=new WindowInteropHelper(window);helper.Owner=owner;SetWindowPos(helper.Handle,new IntPtr(-2),0,0,0,0,0x13);}
 }
 public static class Ui {
  public static readonly bool Dark=IsDark();
