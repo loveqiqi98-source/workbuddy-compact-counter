@@ -107,7 +107,7 @@ internal sealed class Card:SurfaceWindow {
         title.Text=chat==null?view.Status:chat.Label;title.ToolTip=title.Text;
         count.Text=chat==null||stats==null?"—":stats.Compactions.ToString();
         status.Text="●  "+view.Status;
-        status.ToolTip=view.Status=="最近活跃"?"按数据库最近活动时间显示。可点击「切换」固定指定会话。":"可点「切换」选择会话";
+        status.ToolTip=view.Status=="最近活跃"?"未识别到当前选择，按最近活动时间显示。可固定指定会话。":view.Status=="自动跟随"?"已匹配 WorkBuddy 本地会话切换记录":"可点「切换」选择会话";
         double pct=chat==null||chat.Size<=0?0:chat.Used*100.0/chat.Size;
         memory.Value=Math.Max(0,Math.Min(100,pct));
         context.Text=chat==null||chat.Size<=0?"上下文占用":"上下文   已用 "+pct.ToString("0.#")+"%";
@@ -138,10 +138,10 @@ internal sealed class Card:SurfaceWindow {
         StackPanel body;
         var w=PanelWindow("会话与设置",388,416,out body);
         var picker=new ComboBox{ItemsSource=view.Chats,SelectedItem=view.Active,Height=31,Padding=new Thickness(6),MaxDropDownHeight=200};
-        body.Children.Add(Ui.Label("选中会话后点击「固定」，可随时恢复最近活跃。",11,Ui.Muted));
+        body.Children.Add(Ui.Label("选中会话后点击「固定」，可随时恢复自动跟随。",11,Ui.Muted));
         picker.Margin=new Thickness(0,8,0,10);body.Children.Add(picker);
         var buttons=new System.Windows.Controls.Primitives.UniformGrid{Rows=1,Columns=2,Height=34};
-        buttons.Children.Add(Ui.Button("最近活跃",()=>{monitor.Fixed=null;monitor.Refresh();w.Close();}));
+        buttons.Children.Add(Ui.Button("自动跟随",()=>{monitor.Fixed=null;monitor.Refresh();w.Close();}));
         var pin=Ui.Button("固定所选会话",()=>{var c=picker.SelectedItem as Chat;if(c!=null){monitor.Fixed=c.Id;monitor.Refresh();w.Close();}});
         pin.Background=Ui.Tint;buttons.Children.Add(pin);body.Children.Add(buttons);
         body.Children.Add(Ui.Divider());

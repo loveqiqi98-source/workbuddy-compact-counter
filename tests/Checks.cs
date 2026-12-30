@@ -22,7 +22,39 @@ class Checks {
         return "{\"id\":\""+id+"\",\"timestamp\":"+Usage.Millis(date)+",\"providerData\":{\"messageId\":\""+id+"\",\"requestModelId\":\"custom-local:"+model+"\",\"rawUsage\":"+raw+"}}";
     }
     static string Row(string id,DateTime date){return UsageRow(id,"gpt-6.3-astra",date,"{\"prompt_tokens\":1000,\"completion_tokens\":10,\"prompt_tokens_details\":{\"cached_tokens\":200}}");}
+    static void Navigation(string folder){
+        var dir=Directory.CreateDirectory(Path.Combine(folder,"logs","2026-12-30")).FullName;
+        var path=Path.Combine(dir,"workbuddyMainThread__test.log");
+        var a=Guid.NewGuid().ToString();var b=Guid.NewGuid().ToString();
+        var chats=new[]{new Chat{Id=a},new Chat{Id=b}};
+        Func<int,string> header=ms=>"["+Now.AddMilliseconds(ms).ToString("yyyy/MM/dd HH:mm:ss.fff",System.Globalization.CultureInfo.InvariantCulture)+"] [Info] [pid=42] ";
+        Func<int,string,string> open=(ms,id)=>header(ms)+"[SessionRuntimeConfigResolver] resolveConfig input {\"sessionId\":\""+id+"\"}\n";
+        var signal=new SessionSignal(folder,p=>p==42);
+        File.WriteAllText(path,open(0,a)+"junk "+open(20,b)+open(30,b).Replace("pid=42","pid=93"));
+        Check(signal.Poll(Now)==a,"discard embedded and stale process markers");
+        long bytes=signal.ReadBytes;
+        Check(signal.Poll(Now)==a && bytes==signal.ReadBytes,"unchanged navigation log not read again");
+        File.AppendAllText(path,open(231,b).TrimEnd());
+        Check(signal.Poll(Now)==a,"partial switch deferred");
+        File.AppendAllText(path,"\n"+open(750,a)+open(1412,b)+header(1500)+"[conversation-runtime-config] protectedFlags resolved sessionId="+a+"\n");
+        var hint=signal.Poll(Now.AddSeconds(2));
+        var chosen=Sessions.Choose(chats,null,hint);
+        Check(chosen==chats[1] && Sessions.Status(chats,null,chosen,hint)=="自动跟随","latest rapid switch wins over delayed completion and DB order");
+        var history=new[]{new Usage{Session=a,Tokens=10,Model="m",Key="1"},new Usage{Session=b,Tokens=302,Model="m",Key="2",Time=Usage.Millis(Now.AddMonths(-2))},
+            new Usage{Session=b,Compact=true,Key="3"},new Usage{Session=b,Compact=true,Key="4"}};
+        var totals=new Summary(history,chosen.Id,3,Now);
+        Check(totals.Compactions==2 && totals.Local.Tokens==302 && totals.All.Tokens==312,"switch restores historical totals without sending a message");
+        Check(Sessions.Choose(chats,a,hint)==chats[0] && Sessions.Choose(chats,null,"unknown")==chats[0],"pin and fallback");
+        Check(new SessionSignal(folder,p=>true).Poll(Now.AddSeconds(2))==b,"resume on restart");
+        File.AppendAllText(path,header(2010)+"[WecomA2A] session teardown: sessionId="+b+" matched=0\n");
+        Check(signal.Poll(Now.AddSeconds(3))==null,"detach after grace period");
+        File.WriteAllText(path,open(3200,a));
+        Check(signal.Poll(Now.AddSeconds(4))==a,"navigation log truncation");
+        File.WriteAllText(Path.Combine(dir,"workbuddyMainThread__next.log"),open(4400,b));
+        Check(signal.Poll(Now.AddSeconds(7))==b,"new log after rotation");
+    }
     static void Run(string folder){
+        Navigation(folder);
         var config=Path.Combine(folder,"config.json");
         var book=new PriceBook(folder);
         Check(book.Rates.Count==8,"embedded defaults");
@@ -90,7 +122,7 @@ class Checks {
         Check(DockPlacement.Capture(window,new Rect(1315,150,300,408),-1).Free,"shift drag");
         Check(DockPlacement.Capture(window,new Rect(600,250,300,408),24).Free,"free position");
         var card=new Card(folder,null,()=>{},()=>{});
-        card.Update(new ViewData{Stats=stats,Active=chats[0],Chats=chats,Status="最近活跃"});
+        card.Update(new ViewData{Stats=stats,Active=chats[0],Chats=chats,Status="自动跟随",Period=3});
         var sz=new System.Windows.Size(card.Width,card.Height);
         card.Left=-20000;card.Top=-20000;card.Show();
         card.Measure(sz);card.Arrange(new System.Windows.Rect(sz));card.UpdateLayout();
@@ -104,6 +136,7 @@ class Checks {
         card.Close();
     }
     [System.Runtime.InteropServices.DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,int cmd);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]static extern int GetWindowLong(IntPtr h,int index);
     [System.Runtime.InteropServices.DllImport("user32.dll")]static extern bool PostMessage(IntPtr h,int msg,IntPtr w,IntPtr l);
     const int Ping=0x8000+45;
     static int FakeHost(string file){
@@ -149,11 +182,19 @@ class Checks {
                     PostMessage(host,Ping,IntPtr.Zero,IntPtr.Zero);
                     System.Threading.Thread.Sleep(12);
                 }
+                Host.Rect r;
+                Check(Host.GetWindowRect(host,out r),"read mock host bounds");
+                for(int i=0;i<2;i++){
+                    NativeWindow.SetWindowPos(card.Handle,host,r.Left+20,r.Top+20,0,0,0x11);
+                    Check(Host.Covered(card.Handle),"detect late overlap from separate process");
+                    Host.RaiseCard(card.Handle);
+                    Check(!Host.Covered(card.Handle),"restore card above overlapping window");
+                }
                 // WPF may use its own invisible owner when ShowInTaskbar=false.
                 var owner=GetWindow(card.Handle,4);
                 Console.WriteLine("native owner PID="+Host.Pid(owner)+" test PID="+Host.Self+" mock PID="+process.Id);
                 Check(owner==IntPtr.Zero || Host.Pid(owner)==Host.Self,"counter HWND has no foreign owner");
-                Check(!card.Topmost,"follow remains non-topmost");
+                Check(!card.Topmost && (GetWindowLong(card.Handle,-20)&8)==0,"follow remains non-topmost");
             }finally{PostMessage(host,16,IntPtr.Zero,IntPtr.Zero);}
             Check(process.WaitForExit(7000) && process.ExitCode==0,"mock host shuts down independently");
             var values=File.ReadAllText(file+".stats").Split(' ');
@@ -170,7 +211,12 @@ class Checks {
                 Console.WriteLine("sessions="+chats.Length);
                 using(var index=new LogIndex(home,new PriceBook("dist"))){
                     index.Poll();
-                    var totals=new Summary(index.Events,chats[0].Id,3,DateTime.Now);
+                    var signal=new SessionSignal(home);
+                    string hint=signal.Poll(DateTime.Now);
+                    var active=Sessions.Choose(chats,null,hint);
+                    if(active==null)return 0;
+                    var totals=new Summary(index.Events,active.Id,3,DateTime.Now);
+                    Console.WriteLine("matched={0} latest={1} localTokens={2} localCalls={3} readBytes={4}",active.Id==hint,active==chats[0],totals.Local.Tokens,totals.Local.Calls,signal.ReadBytes);
                     var known=new PriceBook("dist");
                     foreach(var kv in totals.Models)Console.WriteLine("{0}: {1} calls, {2} missing",known.Rates.ContainsKey(kv.Key)?kv.Key:"not in config",kv.Value.Calls,kv.Value.Missing);
                     Console.WriteLine("parsed={0} compactions={1} calls={2} missing={3} error={4}",index.Parsed,totals.Compactions,totals.All.Calls,totals.All.Missing,index.Trouble);

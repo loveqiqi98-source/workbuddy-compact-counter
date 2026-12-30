@@ -46,12 +46,18 @@ internal static class Sessions {
             if(db!=IntPtr.Zero)sqlite3_close(db);
         }
     }
-    internal static Chat Choose(Chat[] chats,string pin){
-        return pin==null?chats.FirstOrDefault():chats.FirstOrDefault(c=>c.Id==pin);
+    internal static Chat Choose(Chat[] chats,string pin,string inferred=null){
+        if(pin!=null)return chats.FirstOrDefault(c=>c.Id==pin);
+        if(inferred!=null){
+            var hit=chats.FirstOrDefault(c=>String.Equals(c.Id,inferred,StringComparison.OrdinalIgnoreCase));
+            if(hit!=null)return hit;
+        }
+        return chats.FirstOrDefault();
     }
-    internal static string Status(Chat[] chats,string pin,Chat active){
+    internal static string Status(Chat[] chats,string pin,Chat active,string inferred=null){
         if(active==null)return pin==null?"等待会话":"会话已失效";
         if(pin!=null)return "已固定";
+        if(String.Equals(active.Id,inferred,StringComparison.OrdinalIgnoreCase))return "自动跟随";
         return chats.Length==1?"单一会话":"最近活跃";
     }
 }

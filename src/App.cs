@@ -27,6 +27,32 @@ internal static class Host {
         return handle!=IntPtr.Zero && IsWindowVisible(handle) && !IsIconic(handle)
             && GetWindowRect(handle,out box) && box.Right-box.Left>=460 && box.Bottom-box.Top>=270;
     }
+    [DllImport("user32.dll")]static extern IntPtr GetWindow(IntPtr h,int cmd);
+    [DllImport("user32.dll")]static extern int GetWindowLong(IntPtr h,int index);
+    internal static bool Covered(IntPtr card){
+        Rect box,r;
+        if(!GetWindowRect(card,out box))return false;
+        IntPtr h=card;
+        for(int i=0;i<128;i++){
+            h=GetWindow(h,3); // GW_HWNDPREV, towards the front
+            if(h==IntPtr.Zero || h==card)break;
+            if(!IsWindowVisible(h) || IsIconic(h) || Pid(h)==Self ||
+               (GetWindowLong(h,-20)&8)!=0 || !GetWindowRect(h,out r))continue;
+            if(r.Left<box.Right && r.Right>box.Left && r.Top<box.Bottom && r.Bottom>box.Top)
+                return true;
+        }
+        return false;
+    }
+    internal static void RaiseCard(IntPtr card){
+        // HWND_TOP within the normal band. Leave keyboard focus with the host.
+        const uint flags=0x13; // NOSIZE | NOMOVE | NOACTIVATE
+        NativeWindow.SetWindowPos(card,IntPtr.Zero,0,0,0,0,flags);
+        if(!Covered(card))return;
+        // Windows may put a background process just below the active window.
+        // Return immediately to the normal band, even on a failed reorder.
+        try{NativeWindow.SetWindowPos(card,new IntPtr(-1),0,0,0,0,flags);}
+        finally{NativeWindow.SetWindowPos(card,new IntPtr(-2),0,0,0,0,flags);}
+    }
     internal static bool IsBuddy(uint id){
         if(id==0 || id==Self)return false;
         try{
@@ -53,7 +79,7 @@ internal sealed class Monitor : IDisposable {
     readonly AutoResetEvent wake=new AutoResetEvent(false);
     volatile bool stopped;
     public volatile string Fixed;
-    public volatile int Period;
+    public volatile int Period=3;
     public volatile ViewData Current=new ViewData();
     public volatile bool Active;
     public Monitor(string root,PriceBook price){
@@ -68,16 +94,25 @@ internal sealed class Monitor : IDisposable {
         DateTime lastDay=DateTime.MinValue;
         int rev=-1,lastPeriod=-1;
         var reader=new SessionCache(home);
+        var signal=new SessionSignal(home);
+        DateTime nextData=DateTime.MinValue;
         while(!stopped){
             if(!Active){wake.WaitOne();continue;}
             try{
                 Chat[] chats=reader.Read(DateTime.UtcNow);
                 int period=Period;
                 string requested=Fixed;
-                Chat active=Sessions.Choose(chats,requested);
-                string status=Sessions.Status(chats,requested,active);
-                index.Poll();
                 var now=DateTime.Now;
+                string inferred=signal.Poll(now);
+                Chat active=Sessions.Choose(chats,requested,inferred);
+                string status=Sessions.Status(chats,requested,active,inferred);
+                var previous=Current;
+                if(now<nextData && period==lastPeriod && status==previous.Status &&
+                    ReferenceEquals(previous.Active,active) && ReferenceEquals(previous.Chats,chats)){
+                    wake.WaitOne(180);continue;
+                }
+                nextData=now.AddMilliseconds(1200);
+                index.Poll();
                 string id=active==null?"":active.Id;
                 if(lastId!=id || lastPeriod!=period || lastDay!=now.Date || rev!=index.Revision){
                     snapshot=new Summary(index.Events,id,period,now);
@@ -88,7 +123,7 @@ internal sealed class Monitor : IDisposable {
             }catch(Exception ex){
                 Current=new ViewData{Status="读取失败",Warning="请检查 WorkBuddy 数据目录或版本 · "+ex.GetType().Name};
             }
-            wake.WaitOne(1200);
+            wake.WaitOne(Current.Stats==null?1200:180);
         }
         index.Dispose();
     }
@@ -142,13 +177,14 @@ internal sealed class Runner {
             },()=>app.Shutdown());
             new WindowInteropHelper(card).EnsureHandle();
         }
-        if(!card.IsVisible || ticks++%5==0)card.Update(monitor.Current);
+        card.Update(monitor.Current);
         card.Follow(host);
         if(!card.IsVisible)card.Show();
-        // Keep our own unowned window directly in view only on activation.
-        // Never parent to WorkBuddy, attach its input queue, or change its Z order.
-        if(front && !wasForeground && NativeWindow.GetForegroundWindow()==host)
-            NativeWindow.SetWindowPos(card.Handle,IntPtr.Zero,0,0,0,0,0x13);
+        // The host can reorder itself again after activation, or another
+        // floating panel can appear later. Never activate or reparent the host.
+        if(front && (!wasForeground || (++ticks%4==0 && Host.Covered(card.Handle))) &&
+           NativeWindow.GetForegroundWindow()==host)
+            Host.RaiseCard(card.Handle);
         wasForeground=front;
     }
 }
